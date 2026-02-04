@@ -49,7 +49,7 @@ def get_unique_path(destination: Path) -> Path:
         counter += 1
 
 
-def reorganize_fits(root: Path, lights_src_name: str):
+def reorganize_fits(root: Path, lights_src_name: str, verify: bool):
     session_subdir = Path(lights_src_name).name
     dest_root = root / "siril-ready" / session_subdir
     target_dirs = ["lights", "darks", "flats", "biases"]
@@ -57,7 +57,7 @@ def reorganize_fits(root: Path, lights_src_name: str):
 
     setup_directories(dest_root, target_dirs)
 
-    # 1. Process Lights & Establish Baseline Metadata
+    # 1. Process Lights
     lights_src_path = root / lights_src_name
     lights_dest_path = dest_root / "lights"
     baseline = None
@@ -67,21 +67,26 @@ def reorganize_fits(root: Path, lights_src_name: str):
             if any(fits_file.name.lower().startswith(s) for s in ["failed", "stacked"]):
                 continue
 
-            if baseline is None:
+            # Establish baseline if verification is on
+            if verify and baseline is None:
                 baseline = get_fits_metadata(fits_file)
 
             dest = get_unique_path(lights_dest_path / fits_file.name)
             shutil.copy2(fits_file, dest)
 
-    if not baseline:
-        print("Error: No valid light frames found to establish baseline.")
-        return
+    if verify:
+        if not baseline:
+            print(
+                "Error: No valid light frames found to establish verification baseline."
+            )
+            return
+        print(
+            f"Verification active. Baseline (Lights): {baseline['x']}x{baseline['y']}, Exp: {baseline['exposure']}s"
+        )
+    else:
+        print("Verification disabled. Copying all FITS files found.")
 
-    print(
-        f"Baseline (Lights): {baseline['x']}x{baseline['y']}, Gain: {baseline['gain']}"
-    )
-
-    # 2. Process Calibration Frames with Verification
+    # 2. Process Calibration Frames
     cali_root = root / "CALI_FRAME"
     cam_regex = re.compile(r"^cam_0.*$")
 
@@ -95,39 +100,47 @@ def reorganize_fits(root: Path, lights_src_name: str):
             for folder in source_cat.iterdir():
                 if folder.is_dir() and cam_regex.match(folder.name):
                     for fits_file in folder.rglob("*.fits"):
-                        meta = get_fits_metadata(fits_file)
-                        if not meta:
-                            continue
+                        if verify:
+                            meta = get_fits_metadata(fits_file)
+                            if not meta:
+                                continue
 
-                        # Validation Logic
-                        # Flats and Darks should match dimensions; Darks usually match exposure
-                        if meta["x"] != baseline["x"] or meta["y"] != baseline["y"]:
-                            continue
+                            # Dimensional check
+                            if meta["x"] != baseline["x"] or meta["y"] != baseline["y"]:
+                                continue
 
-                        if (
-                            dest_sub == "darks"
-                            and meta["exposure"] != baseline["exposure"]
-                        ):
-                            # Optional: Dwarf darks often match exposure exactly
-                            continue
+                            # Dark exposure check
+                            if (
+                                dest_sub == "darks"
+                                and meta["exposure"] != baseline["exposure"]
+                            ):
+                                continue
 
                         dest = get_unique_path(dest_cat / fits_file.name)
                         shutil.copy2(fits_file, dest)
+    else:
+        print(f"Warning: 'CALI_FRAME' not found in {root}")
 
-    print(f"\nSuccess! Verified files staged in: {dest_root}")
+    print(f"\nSuccess! Files staged in: {dest_root}")
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Stage verified Dwarf FITS files for Siril."
+        description="Stage Dwarf telescope FITS files for Siril."
     )
     parser.add_argument("directory", help="The root session directory.")
     parser.add_argument("lights_dir", help="Subdirectory name containing raw lights.")
+    parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="Verify calibration frame metadata against lights.",
+    )
+
     args = parser.parse_args()
     root = Path(args.directory).resolve()
 
     if root.is_dir() and (root / args.lights_dir).is_dir():
-        reorganize_fits(root, args.lights_dir)
+        reorganize_fits(root, args.lights_dir, args.verify)
     else:
         print("Invalid directory paths provided.")
 
