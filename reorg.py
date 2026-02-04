@@ -2,11 +2,20 @@ import shutil
 import re
 import argparse
 from pathlib import Path
-from astropy.io import fits
+
+# Verification requires astropy; check availability if --verify is used
+try:
+    from astropy.io import fits
+
+    ASTROPY_INSTALLED = True
+except ImportError:
+    ASTROPY_INSTALLED = False
 
 
 def get_fits_metadata(file_path: Path):
     """Extracts essential metadata for validation."""
+    if not ASTROPY_INSTALLED:
+        return None
     try:
         with fits.open(file_path) as hdul:
             header = hdul[0].header
@@ -50,6 +59,12 @@ def get_unique_path(destination: Path) -> Path:
 
 
 def reorganize_fits(root: Path, lights_src_name: str, verify: bool):
+    # Verify astropy is available if requested
+    if verify and not ASTROPY_INSTALLED:
+        print("Error: 'astropy' is not installed. Cannot perform verification.")
+        print("Install it using: pip install astropy")
+        return
+
     session_subdir = Path(lights_src_name).name
     dest_root = root / "siril-ready" / session_subdir
     target_dirs = ["lights", "darks", "flats", "biases"]
@@ -67,7 +82,6 @@ def reorganize_fits(root: Path, lights_src_name: str, verify: bool):
             if any(fits_file.name.lower().startswith(s) for s in ["failed", "stacked"]):
                 continue
 
-            # Establish baseline if verification is on
             if verify and baseline is None:
                 baseline = get_fits_metadata(fits_file)
 
@@ -130,10 +144,13 @@ def main():
     )
     parser.add_argument("directory", help="The root session directory.")
     parser.add_argument("lights_dir", help="Subdirectory name containing raw lights.")
+
+    # Explicitly set default=False
     parser.add_argument(
         "--verify",
         action="store_true",
-        help="Verify calibration frame metadata against lights.",
+        default=False,
+        help="Verify calibration frame metadata against lights (default: False).",
     )
 
     args = parser.parse_args()
