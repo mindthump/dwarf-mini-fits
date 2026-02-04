@@ -30,12 +30,19 @@ def get_fits_metadata(file_path: Path):
         return None
 
 
-def setup_directories(base_path: Path, dir_names: list[str]):
-    """Creates or wipes target directories."""
-    for name in dir_names:
+def setup_directories(base_path: Path, allowed_names: list[str]):
+    """
+    Ensures ONLY the allowed directories exist in base_path.
+    Wipes any content in allowed dirs, and deletes any unlisted dirs.
+    """
+    if not base_path.exists():
+        base_path.mkdir(parents=True)
+
+    # 1. Clean up or create the allowed directories
+    for name in allowed_names:
         target_dir = base_path / name
         if target_dir.exists():
-            print(f"Cleaning: {target_dir.name}")
+            print(f"Clearing: {target_dir.name}")
             for item in target_dir.iterdir():
                 if item.is_dir():
                     shutil.rmtree(item)
@@ -43,6 +50,12 @@ def setup_directories(base_path: Path, dir_names: list[str]):
                     item.unlink()
         else:
             target_dir.mkdir(parents=True)
+
+    # 2. Remove ANY other directories to prevent Siril confusion
+    for item in base_path.iterdir():
+        if item.is_dir() and item.name not in allowed_names:
+            print(f"Removing legacy/foreign directory: {item.name}")
+            shutil.rmtree(item)
 
 
 def get_unique_path(destination: Path) -> Path:
@@ -59,10 +72,8 @@ def get_unique_path(destination: Path) -> Path:
 
 
 def reorganize_fits(root: Path, lights_src_name: str, verify: bool):
-    # Verify astropy is available if requested
     if verify and not ASTROPY_INSTALLED:
         print("Error: 'astropy' is not installed. Cannot perform verification.")
-        print("Install it using: pip install astropy")
         return
 
     session_subdir = Path(lights_src_name).name
@@ -70,6 +81,7 @@ def reorganize_fits(root: Path, lights_src_name: str, verify: bool):
     target_dirs = ["lights", "darks", "flats", "biases"]
     cali_map = {"dark": "darks", "flat": "flats", "bias": "biases"}
 
+    # Passing target_dirs to ensure any other folders (like 'process') are removed
     setup_directories(dest_root, target_dirs)
 
     # 1. Process Lights
@@ -118,12 +130,8 @@ def reorganize_fits(root: Path, lights_src_name: str, verify: bool):
                             meta = get_fits_metadata(fits_file)
                             if not meta:
                                 continue
-
-                            # Dimensional check
                             if meta["x"] != baseline["x"] or meta["y"] != baseline["y"]:
                                 continue
-
-                            # Dark exposure check
                             if (
                                 dest_sub == "darks"
                                 and meta["exposure"] != baseline["exposure"]
@@ -135,7 +143,7 @@ def reorganize_fits(root: Path, lights_src_name: str, verify: bool):
     else:
         print(f"Warning: 'CALI_FRAME' not found in {root}")
 
-    print(f"\nSuccess! Files staged in: {dest_root}")
+    print(f"\nSuccess! Session staged cleanly in: {dest_root}")
 
 
 def main():
@@ -144,8 +152,6 @@ def main():
     )
     parser.add_argument("directory", help="The root session directory.")
     parser.add_argument("lights_dir", help="Subdirectory name containing raw lights.")
-
-    # Explicitly set default=False
     parser.add_argument(
         "--verify",
         action="store_true",
