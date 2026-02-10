@@ -11,19 +11,21 @@ def run_pipeline():
         print(f"Connection failed: {e}")
         return
 
-    # Configuration for Dwarf Mini (IMX622)
+    # Configuration for Dwarf Mini (Sony IMX622 / IMX662 profile)
     FOCAL_LENGTH = "24"
     PIXEL_SIZE = "1.45"
+    SENSOR_PROFILE = "Sony IMX662"
 
     work_dir = os.getcwd()
     masters_dir = "masters"
     process_dir = "process"
 
+    # Ensure directories exist
     for d in [masters_dir, process_dir]:
         if not os.path.exists(os.path.join(work_dir, d)):
             os.makedirs(os.path.join(work_dir, d))
 
-    # 1. Master Calibration Logic
+    # --- 1. Master Dark Logic ---
     abs_master_dark = os.path.join(work_dir, masters_dir, "dark_stacked.fits")
     rel_master_dark = "../masters/dark_stacked"
     if not os.path.exists(abs_master_dark):
@@ -33,6 +35,7 @@ def run_pipeline():
         siril.cmd("stack", "dark", "rej", "3", "3", "-nonorm", f"-out={rel_master_dark}")
         siril.cmd("cd", "..")
 
+    # --- 2. Master Flat Logic ---
     abs_master_flat = os.path.join(work_dir, masters_dir, "pp_flat_stacked.fits")
     rel_master_flat = "../masters/pp_flat_stacked"
     if not os.path.exists(abs_master_flat):
@@ -42,51 +45,66 @@ def run_pipeline():
         siril.cmd("stack", "flat", "rej", "3", "3", "-norm=mul", f"-out={rel_master_flat}")
         siril.cmd("cd", "..")
 
-    # 2. Light Processing
+    # --- 3. Light Processing ---
     siril.cmd("cd", "lights")
     siril.cmd("convert", "light", "-out=../process")
     siril.cmd("cd", "../process")
 
-    # Calibration & Pre-processing
+    # Calibration using the internal 'calibrate' command
     siril.cmd("calibrate", "light", f"-dark={rel_master_dark}", f"-flat={rel_master_flat}", "-cc=dark", "-cfa",
               "-equalize_cfa", "-debayer")
+
     siril.cmd("register", "pp_light")
 
-    # Final Stack (High-aggression outlier rejection)
+    # Final Stack with high-rejection for Dwarf Mini specks
     siril.cmd("stack", "r_pp_light", "rej", "4", "1.8", "-norm=mul", "-output_norm", "-rgb_equal", "-32b",
               "-out=result")
 
-    # 3. Post-Stack Enhancement (Linear Stage)
+    # --- 4. Post-Stack Enhancement (Linear) ---
     siril.cmd("load", "result")
-    siril.cmd("background", "-res=20", "-degree=4", "-smoothing=0.5")
-    siril.cmd("scnr", "1.0")
 
-    # 4. Color Science (SPCC)
-    siril.log("Plate solving for SPCC...")
+    # Background Extraction (Internal name: subsky)
+    siril.log("Executing Background Extraction (subsky)...")
     try:
-        # Automated plate solve based on FITS headers + Mini specs
-        siril.cmd("solve", f"-fl={FOCAL_LENGTH}", f"-ps={PIXEL_SIZE}")
-        siril.log("Executing SPCC (Spectrophotometric Color Calibration)...")
-        # Using -sensor=cmos for the IMX622
-        siril.cmd("spcc", "-sensor=cmos")
-    except Exception as e:
-        siril.log(f"Plate solve or SPCC failed: {e}")
+        siril.cmd("subsky", "4")
+    except:
+        siril.log("Subsky failed.")
 
-    # 5. Stretching & Star Removal
-    # Apply a light arcsinh stretch to prepare for StarNet while preserving color
+    # Green Noise Reduction (Internal name: rmgreen)
+    siril.log("Removing Green Noise (rmgreen)...")
+    siril.cmd("rmgreen")
+
+    # --- 5. Color Science (Plate Solve & SPCC) ---
+    siril.log("Attempting Plate Solve and SPCC...")
+
+    # Dwarf Mini images are often inverted; mirror before solve helps match catalogs
+    siril.cmd("mirrorx")
+
+    try:
+        # Use short-code syntax confirmed by logs
+        siril.cmd("platesolve", f"-fl={FOCAL_LENGTH}", f"-ps={PIXEL_SIZE}", "-force")
+
+        siril.log(f"Executing SPCC with {SENSOR_PROFILE}...")
+        # Use quotes for sensor name if it contains spaces
+        siril.cmd("spcc", f'-sensor="{SENSOR_PROFILE}"')
+    except Exception as e:
+        siril.log(f"Solve/SPCC error: {e}. Falling back to Autostretch.")
+
+    # --- 6. Stretching & Star Removal ---
+    # Prepare with a light stretch to preserve star color for StarNet
     siril.cmd("asinh", "2.0", "0.1")
 
     try:
-        siril.log("Separating Stars via StarNet++...")
+        siril.log("Running StarNet++...")
         siril.cmd("starnet")
     except:
         siril.log("StarNet++ skipped.")
 
-    # Apply a final Autostretch so the image is viewable
+    # Final visual stretch and orientation
     siril.cmd("autostretch")
     siril.cmd("mirrorx", "-bottomup")
 
-    # 6. Save and Finalize
+    # --- 7. Save and Finalize ---
     save_filename = "result_final"
     try:
         img = siril.get_image()
@@ -98,7 +116,7 @@ def run_pipeline():
 
     siril.cmd("close")
 
-    # 7. Cleanup
+    # --- 8. Cleanup Intermediate Files ---
     abs_process_dir = os.path.join(work_dir, process_dir)
     if os.path.exists(abs_process_dir):
         for filename in os.listdir(abs_process_dir):
@@ -110,7 +128,7 @@ def run_pipeline():
                     shutil.rmtree(file_path)
             except:
                 pass
-        siril.log("Pipeline Finished. Workspace cleaned.")
+        siril.log("Intermediate files cleared. Pipeline complete.")
 
 
 if __name__ == "__main__":
