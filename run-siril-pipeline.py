@@ -19,7 +19,7 @@ def run_pipeline():
         if not os.path.exists(d):
             os.makedirs(d)
 
-    # 1. Master Dark Logic
+    # 1. Calibration Master Logic (Darks/Flats)
     master_dark = os.path.join(masters_dir, "dark_stacked.fits")
     if not os.path.exists(master_dark):
         siril.cmd("cd", "darks")
@@ -28,7 +28,6 @@ def run_pipeline():
         siril.cmd("stack", "dark", "rej", "3", "3", "-nonorm", f'-out="{master_dark}"')
         siril.cmd("cd", "..")
 
-    # 2. Master Flat Logic
     master_flat = os.path.join(masters_dir, "pp_flat_stacked.fits")
     if not os.path.exists(master_flat):
         siril.cmd("cd", "flats")
@@ -37,7 +36,7 @@ def run_pipeline():
         siril.cmd("stack", "flat", "rej", "3", "3", "-norm=mul", f'-out="{master_flat}"')
         siril.cmd("cd", "..")
 
-    # 3. Light Processing
+    # 2. Light Processing Pipeline
     siril.cmd("cd", "lights")
     siril.cmd("convert", "light", "-out=../process")
     siril.cmd("cd", "../process")
@@ -47,28 +46,35 @@ def run_pipeline():
     siril.cmd("stack", "r_pp_light", "rej", "4", "1.8", "-norm=mul", "-output_norm", "-rgb_equal", "-32b",
               "-out=result")
 
-    # 4. Post-Stack Processing
+    # 3. Post-Stack Enhancement
     siril.cmd("load", "result")
-
-    # Background Extraction: Removes gradients from light pollution
-    # -res=20: grid size; -degree=4: polynomial complexity
-    siril.log("Executing Background Extraction...")
     siril.cmd("background", "-res=20", "-degree=4", "-smoothing=0.5")
-
-    # Green Noise Reduction (SCNR)
     siril.cmd("scnr", "1.0")
-
-    # Final Orientation
     siril.cmd("mirrorx", "-bottomup")
 
-    # 5. Save Logic
+    # 4. StarNet++ Separation
+    # This creates 'starless_result.fits' and 'stars_result.fits'
+    siril.log("Initiating StarNet++ Star Removal...")
+    try:
+        # -stretch: Required if the image is still linear (which it is here)
+        siril.cmd("starnet", "-stretch")
+    except Exception as e:
+        siril.log(f"StarNet failed. Ensure paths are set in Siril Preferences: {e}")
+
+    # 5. Save Results
     try:
         img = siril.get_image()
         raw_time = img.header.get('LIVETIME', img.header.get('EXPTIME', 0))
-        livetime = int(float(raw_time))
-        save_path = os.path.join(work_dir, f"result_{livetime}s.fits")
-        siril.cmd("save", f'"{save_path}"')
-        siril.log(f"Final processed image saved: result_{livetime}s.fits")
+        lt = int(float(raw_time))
+
+        # Save the primary starless result
+        siril.cmd("save", f'"{os.path.join(work_dir, f"starless_{lt}s.fits")}"')
+
+        # If stars were generated, rename them to match
+        if os.path.exists(os.path.join(process_dir, "stars_result.fits")):
+            shutil.move(os.path.join(process_dir, "stars_result.fits"),
+                        os.path.join(work_dir, f"stars_{lt}s.fits"))
+
     except Exception as e:
         siril.cmd("save", f'"{os.path.join(work_dir, "result_final.fits")}"')
 
@@ -85,7 +91,6 @@ def run_pipeline():
                     shutil.rmtree(file_path)
             except Exception as e:
                 pass
-        siril.log("Intermediate files cleared.")
 
 
 if __name__ == "__main__":
