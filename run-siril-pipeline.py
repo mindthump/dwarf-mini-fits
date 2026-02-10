@@ -29,13 +29,14 @@ def run_pipeline():
 
         siril.log(f"Building {base_name}...")
         siril.cmd("cd", source_folder)
-        # Force the sequence name to be exactly the type_key (dark, flat)
-        siril.cmd("convert", type_key, "-out=../process", f"-prefix={type_key}")
+        # Convert type (dark/flat) -> results in dark_.seq / flat_.seq
+        siril.cmd("convert", type_key, "-out=../process")
         siril.cmd("cd", "../process")
 
         norm = "-nonorm" if type_key == "dark" else "-norm=mul"
         rel_out = f"../masters/{base_name}"
-        siril.cmd("stack", type_key, "rej", "3", "3", norm, "-out=" + rel_out)
+        # Use the underscored name for stacking
+        siril.cmd("stack", f"{type_key}_", "rej", "3", "3", norm, "-out=" + rel_out)
         siril.cmd("cd", "..")
         return f"../masters/{base_name}.fit"
 
@@ -45,26 +46,31 @@ def run_pipeline():
 
     # 2. Light Processing
     siril.cmd("cd", "lights")
-    # Force prefix to 'light' (removes the default 'light_')
-    siril.cmd("convert", "light", "-out=../process", "-prefix=light")
+    # Creates light_.seq in ../process
+    siril.cmd("convert", "light", "-out=../process")
     siril.cmd("cd", "../process")
 
     # 3. Calibration
     try:
-        # We specify prefix='pp_light' to avoid 'pp_light_'
-        siril.cmd("calibrate", "light", "-dark=" + rel_master_dark, "-flat=" + rel_master_flat, "-cc=dark", "-cfa",
-                  "-equalize_cfa", "-debayer", "-prefix=pp_light")
+        # Input: light_.seq | Output: pp_light_.seq (due to default naming)
+        siril.cmd("calibrate", "light_", "-dark=" + rel_master_dark, "-flat=" + rel_master_flat, "-cc=dark", "-cfa",
+                  "-equalize_cfa", "-debayer")
     except Exception as e:
         siril.log(f"Calibration failed: {e}")
         return
 
     # 4. Registration & Stacking
     try:
-        # Load the clean 'pp_light'
-        siril.cmd("load", "pp_light")
-        # Force prefix to 'r_pp_light' to avoid trailing underscores
-        siril.cmd("register", "pp_light", "-prefix=r_pp_light")
-        siril.cmd("stack", "r_pp_light", "rej", "4", "1.8", "-norm=mul", "-output_norm", "-rgb_equal", "-32b",
+        # Refresh Siril's internal sequence list for the new pp_light_
+        siril.cmd("seqstat", "pp_light_")
+        siril.cmd("load", "pp_light_")
+
+        # Output: r_pp_light_.seq
+        siril.cmd("register", "pp_light_")
+
+        # Refresh again for the registered sequence
+        siril.cmd("seqstat", "r_pp_light_")
+        siril.cmd("stack", "r_pp_light_", "rej", "4", "1.8", "-norm=mul", "-output_norm", "-rgb_equal", "-32b",
                   "-out=result_stack")
     except Exception as e:
         siril.log(f"Sequence phase failed: {e}")
