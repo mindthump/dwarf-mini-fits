@@ -1,5 +1,6 @@
 import sirilpy as s
 import os
+import time
 from datetime import datetime
 
 
@@ -22,6 +23,16 @@ def run_pipeline():
         if not os.path.exists(os.path.join(work_dir, d)):
             os.makedirs(os.path.join(work_dir, d))
 
+    def wait_for_seq(seq_name):
+        """Helper to ensure the filesystem has caught up with Siril."""
+        seq_path = os.path.join(work_dir, "process", f"{seq_name}.seq")
+        siril.log(f"Verifying {seq_path}...")
+        for _ in range(5):
+            if os.path.exists(seq_path):
+                return True
+            time.sleep(1)
+        return False
+
     def get_master(base_name, source_folder, type_key):
         for ext in ['.fit', '.fits']:
             if os.path.exists(os.path.join(work_dir, "masters", base_name + ext)):
@@ -29,13 +40,11 @@ def run_pipeline():
 
         siril.log(f"Building {base_name}...")
         siril.cmd("cd", source_folder)
-        # Convert type (dark/flat) -> results in dark_.seq / flat_.seq
         siril.cmd("convert", type_key, "-out=../process")
         siril.cmd("cd", "../process")
 
         norm = "-nonorm" if type_key == "dark" else "-norm=mul"
         rel_out = f"../masters/{base_name}"
-        # Use the underscored name for stacking
         siril.cmd("stack", f"{type_key}_", "rej", "3", "3", norm, "-out=" + rel_out)
         siril.cmd("cd", "..")
         return f"../masters/{base_name}.fit"
@@ -46,13 +55,12 @@ def run_pipeline():
 
     # 2. Light Processing
     siril.cmd("cd", "lights")
-    # Creates light_.seq in ../process
     siril.cmd("convert", "light", "-out=../process")
     siril.cmd("cd", "../process")
 
     # 3. Calibration
     try:
-        # Input: light_.seq | Output: pp_light_.seq (due to default naming)
+        # Input: light_ | Output: pp_light_
         siril.cmd("calibrate", "light_", "-dark=" + rel_master_dark, "-flat=" + rel_master_flat, "-cc=dark", "-cfa",
                   "-equalize_cfa", "-debayer")
     except Exception as e:
@@ -61,17 +69,20 @@ def run_pipeline():
 
     # 4. Registration & Stacking
     try:
-        # Refresh Siril's internal sequence list for the new pp_light_
-        siril.cmd("seqstat", "pp_light_")
-        siril.cmd("load", "pp_light_")
+        if wait_for_seq("pp_light_"):
+            siril.cmd("setseq", "pp_light_")
+            siril.cmd("register", "pp_light_")
+        else:
+            raise FileNotFoundError("pp_light_.seq not found on disk.")
 
-        # Output: r_pp_light_.seq
-        siril.cmd("register", "pp_light_")
+        # After registration, update focus to the registered sequence
+        if wait_for_seq("r_pp_light_"):
+            siril.cmd("setseq", "r_pp_light_")
+            siril.cmd("stack", "r_pp_light_", "rej", "4", "1.8", "-norm=mul", "-output_norm", "-rgb_equal", "-32b",
+                      "-out=result_stack")
+        else:
+            raise FileNotFoundError("r_pp_light_.seq not found on disk.")
 
-        # Refresh again for the registered sequence
-        siril.cmd("seqstat", "r_pp_light_")
-        siril.cmd("stack", "r_pp_light_", "rej", "4", "1.8", "-norm=mul", "-output_norm", "-rgb_equal", "-32b",
-                  "-out=result_stack")
     except Exception as e:
         siril.log(f"Sequence phase failed: {e}")
         return
