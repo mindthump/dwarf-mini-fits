@@ -1,34 +1,41 @@
 import os
+import csv
 from astropy.io import fits
+from pathlib import Path
 
-def extract_astrometry_metadata(file_path):
-    """
-    Extracts plate-solving (WCS) and capture metadata from a Siril-processed FITS.
-    """
-    if not os.path.exists(file_path):
-        print(f"Error: {file_path} not found.")
+
+def batch_extract_metadata(directory_path, output_csv="capture_log.csv"):
+    path = Path(directory_path)
+    fits_files = list(path.glob("*.fit*"))  # Handles .fits and .fit
+
+    if not fits_files:
+        print(f"No FITS files found in {directory_path}")
         return
 
-    with fits.open(file_path) as hdul:
-        header = hdul[0].header
+    data_rows = []
+    headers_to_save = [
+        'DATE-OBS', 'OBJNAME', 'EXPTIME', 'STACKCNT',
+        'FOCALLEN', 'INSTRUME', 'RA', 'DEC'
+    ]
 
-        # Plate-solving data (WCS)
-        metadata = {
-            "Object": header.get('OBJNAME', 'Unknown'),
-            "RA (Center)": header.get('CRVAL1', 'Not Solved'),
-            "Dec (Center)": header.get('CRVAL2', 'Not Solved'),
-            "Focal Length (mm)": header.get('FOCALLEN', 'N/A'),
-            "Pixel Size (um)": header.get('PIXSIZE', 'N/A'),
-            "Resolution (arcsec/px)": header.get('RESOLUTION', 'N/A'),
-            "Exposure (s)": header.get('EXPTIME', 'N/A'),
-            "Total Stack Count": header.get('STACKCNT', 1)
-        }
+    for f in fits_files:
+        try:
+            with fits.open(f) as hdul:
+                h = hdul[0].header
+                row = {k: h.get(k, "N/A") for k in headers_to_save}
+                row['filename'] = f.name
+                data_rows.append(row)
+        except Exception as e:
+            print(f"Error parsing {f.name}: {e}")
 
-    print(f"--- Metadata for {os.path.basename(file_path)} ---")
-    for key, value in metadata.items():
-        print(f"{key:25}: {value}")
+    if data_rows:
+        with open(output_csv, 'w', newline='') as f:
+            writer = csv.DictWriter(f, fieldnames=['filename'] + headers_to_save)
+            writer.writeheader()
+            writer.writerows(data_rows)
+        print(f"Successfully logged {len(data_rows)} files to {output_csv}")
 
 
 if __name__ == "__main__":
-    # Replace with your actual FITS path
-    extract_astrometry_metadata("/Users/ed/Astronomy/Astronomy/DWARF_RAW_TELE_M 42_EXP_15_GAIN_60_2026-01-29-20-34-30-769/stacked-16_M 42_15s60_Duo-Band_20260129-203514474.fits")
+    # Point this to your Dwarf/Siril output folder
+    batch_extract_metadata("./my_astrophoto_folder")
