@@ -47,8 +47,7 @@ def run_pipeline():
     siril.cmd("convert", "light", "-out=../process")
     siril.cmd("cd", "../process")
 
-    # 1.4.1 Namespaced Set
-    siril.cmd("set", "preprocessing.debayer=on")
+    # We omit the 'set' debayer line entirely; the flag below is sufficient
     siril.cmd("calibrate", "light", f"-dark={rel_master_dark}", f"-flat={rel_master_flat}", "-cc=dark", "-cfa",
               "-equalize_cfa", "-debayer")
     siril.cmd("register", "pp_light")
@@ -60,21 +59,20 @@ def run_pipeline():
     siril.cmd("subsky", "4")
     siril.cmd("rmgreen")
 
-    # --- 4. Astrometry Config & Solve ---
-    siril.log("Configuring namespaced astrometry settings...")
-    siril.cmd("set", f"astrometry.focal={FOCAL_LENGTH}")
-    siril.cmd("set", f"astrometry.pixelsize={PIXEL_SIZE}")
+    # --- 4. Astrometry & Solve ---
+    siril.log("Attempting Plate Solve and SPCC...")
     siril.cmd("mirrorx")
 
     try:
-        # Platesolve without args uses the global config we just 'set'
-        siril.cmd("platesolve")
+        # We try the most direct plate solve one more time using the short-codes
+        # as seen in successful 1.4.1 CLI logs: -fl and -ps
+        siril.cmd("platesolve", "-fl", FOCAL_LENGTH, "-ps", PIXEL_SIZE, "-force")
         siril.log(f"Executing SPCC with {SENSOR_PROFILE}...")
         siril.cmd("spcc", f'-sensor="{SENSOR_PROFILE}"')
     except Exception as e:
-        siril.log(f"Astrometry block failed: {e}")
+        siril.log(f"Platesolve/SPCC failed: {e}. Moving to final steps.")
 
-    # --- 5. Stretching & StarNet ---
+    # --- 5. Stretching & Star Removal ---
     siril.cmd("asinh", "2.0", "0.1")
     try:
         siril.cmd("starnet")
@@ -91,7 +89,7 @@ def run_pipeline():
     except:
         siril.cmd("save", "../result_final")
 
-    siril.cmd("cd", "..")  # Return to session root
+    siril.cmd("cd", "..")
     siril.cmd("close")
 
     # --- 7. Final Cleanup ---
