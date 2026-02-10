@@ -1,7 +1,6 @@
-import argparse
-from pathlib import Path
 import numpy as np
 from astropy.io import fits
+from scipy import ndimage
 
 
 def identify_hot_pixels(fits_path, threshold_sigma=5):
@@ -26,29 +25,7 @@ def identify_hot_pixels(fits_path, threshold_sigma=5):
             print(
                 f"Hot Pixel at: ({hot_pixels[0][i]}, {hot_pixels[1][i]}) Value: {data[hot_pixels[0][i], hot_pixels[1][i]]}")
 
-        return hot_pixels
-
-
-def main():
-    parser = argparse.ArgumentParser(
-        description="Identify hot pixels in a single FITS frame."
-    )
-    parser.add_argument("fits_file", help="Path to the FITS file to analyze.")
-    parser.add_argument(
-        "--sigma",
-        type=float,
-        default=5.0,
-        help="Threshold sigma for hot pixel detection (default: 5).",
-    )
-
-    args = parser.parse_args()
-    fits_path = Path(args.fits_file)
-
-    if fits_path.exists():
-        identify_hot_pixels(fits_path, threshold_sigma=args.sigma)
-    else:
-        print(f"Error: File {args.fits_file} not found.")
-
 
 if __name__ == "__main__":
-    main()
+    # Run this on a SINGLE raw frame (not the stack) to see the sensor's health
+    identify_hot_pixels("raw_frame_001.fits")
