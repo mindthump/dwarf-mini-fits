@@ -18,65 +18,57 @@ def run_pipeline():
 
     work_dir = os.path.abspath(os.getcwd())
 
-    # Ensure directories exist
     for d in ["masters", "process"]:
         if not os.path.exists(os.path.join(work_dir, d)):
             os.makedirs(os.path.join(work_dir, d))
 
     def get_master(base_name, source_folder, type_key):
-        # Check if master already exists
         for ext in ['.fit', '.fits']:
             if os.path.exists(os.path.join(work_dir, "masters", base_name + ext)):
                 return f"../masters/{base_name}{ext}"
 
-        siril.log(f"Building {base_name} using relative paths...")
-
-        # Step into source
+        siril.log(f"Building {base_name}...")
         siril.cmd("cd", source_folder)
-        siril.cmd("convert", type_key, "-out=../process")
-
-        # Step into process
+        # Force the sequence name to be exactly the type_key (dark, flat)
+        siril.cmd("convert", type_key, "-out=../process", f"-prefix={type_key}")
         siril.cmd("cd", "../process")
 
         norm = "-nonorm" if type_key == "dark" else "-norm=mul"
         rel_out = f"../masters/{base_name}"
-
         siril.cmd("stack", type_key, "rej", "3", "3", norm, "-out=" + rel_out)
-
-        # Return to root
         siril.cmd("cd", "..")
         return f"../masters/{base_name}.fit"
 
     # 1. Master Generation
-    try:
-        rel_master_dark = get_master("dark_stacked", "darks", "dark")
-        rel_master_flat = get_master("pp_flat_stacked", "flats", "flat")
-    except Exception as e:
-        siril.log(f"Master phase failed: {e}")
-        return
+    rel_master_dark = get_master("dark_stacked", "darks", "dark")
+    rel_master_flat = get_master("pp_flat_stacked", "flats", "flat")
 
     # 2. Light Processing
     siril.cmd("cd", "lights")
-    siril.cmd("convert", "light", "-out=../process")
+    # Force prefix to 'light' (removes the default 'light_')
+    siril.cmd("convert", "light", "-out=../process", "-prefix=light")
     siril.cmd("cd", "../process")
 
     # 3. Calibration
     try:
-        # Calibration creates files prefixed with 'pp_'
+        # We specify prefix='pp_light' to avoid 'pp_light_'
         siril.cmd("calibrate", "light", "-dark=" + rel_master_dark, "-flat=" + rel_master_flat, "-cc=dark", "-cfa",
-                  "-equalize_cfa", "-debayer")
+                  "-equalize_cfa", "-debayer", "-prefix=pp_light")
     except Exception as e:
         siril.log(f"Calibration failed: {e}")
         return
 
     # 4. Registration & Stacking
-    # UPDATED: Using 'pp_light_' to match the actual filename created
-    siril.cmd("load", "pp_light_")
-    siril.cmd("register", "pp_light_")
-
-    # Registration typically adds an 'r_' prefix to the sequence name
-    siril.cmd("stack", "r_pp_light_", "rej", "4", "1.8", "-norm=mul", "-output_norm", "-rgb_equal", "-32b",
-              "-out=result_stack")
+    try:
+        # Load the clean 'pp_light'
+        siril.cmd("load", "pp_light")
+        # Force prefix to 'r_pp_light' to avoid trailing underscores
+        siril.cmd("register", "pp_light", "-prefix=r_pp_light")
+        siril.cmd("stack", "r_pp_light", "rej", "4", "1.8", "-norm=mul", "-output_norm", "-rgb_equal", "-32b",
+                  "-out=result_stack")
+    except Exception as e:
+        siril.log(f"Sequence phase failed: {e}")
+        return
 
     # 5. Post-Stack Processing
     siril.cmd("load", "result_stack")
@@ -88,7 +80,6 @@ def run_pipeline():
     # 6. Astrometry
     siril.cmd("mirrorx")
     try:
-        siril.log("Starting Plate Solve...")
         siril.cmd("platesolve", "-focal", FOCAL_LENGTH, "-pixelsize", PIXEL_SIZE, "-force")
         siril.cmd("spcc", f'-sensor="{SENSOR_PROFILE}"')
         siril.cmd("save", f"{ts}_06_spcc")
@@ -111,7 +102,7 @@ def run_pipeline():
 
     siril.cmd("cd", "..")
     siril.cmd("close")
-    siril.log(f"Processing complete. Result is in root as result_{ts}_final.fit")
+    siril.log("Processing complete.")
 
 
 if __name__ == "__main__":
