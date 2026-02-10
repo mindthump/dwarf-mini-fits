@@ -18,18 +18,26 @@ def run_pipeline():
     ts = datetime.now().strftime("%Y%m%d_%H%M")
 
     work_dir = os.path.abspath(os.getcwd())
+    process_dir = os.path.join(work_dir, "process")
 
     for d in ["masters", "process"]:
         if not os.path.exists(os.path.join(work_dir, d)):
             os.makedirs(os.path.join(work_dir, d))
 
-    def wait_for_seq(seq_name):
-        """Helper to ensure the filesystem has caught up with Siril."""
-        seq_path = os.path.join(work_dir, "process", f"{seq_name}.seq")
-        siril.log(f"Verifying {seq_path}...")
-        for _ in range(5):
+    def wait_for_seq_and_load(seq_name):
+        """Verify file exists on disk, then force Siril to see it."""
+        seq_path = os.path.join(process_dir, f"{seq_name}.seq")
+        siril.log(f"Waiting for {seq_path}...")
+
+        for _ in range(10):
             if os.path.exists(seq_path):
-                return True
+                # Force a directory rescan by re-issuing 'cd' to current location
+                siril.cmd("cd", ".")
+                try:
+                    siril.cmd("load", seq_name)
+                    return True
+                except:
+                    siril.log(f"File exists but load failed, retrying...")
             time.sleep(1)
         return False
 
@@ -69,19 +77,16 @@ def run_pipeline():
 
     # 4. Registration & Stacking
     try:
-        if wait_for_seq("pp_light_"):
-            siril.cmd("setseq", "pp_light_")
-            siril.cmd("register", "pp_light_")
-        else:
-            raise FileNotFoundError("pp_light_.seq not found on disk.")
+        if not wait_for_seq_and_load("pp_light_"):
+            raise FileNotFoundError("Could not load pp_light_.seq")
 
-        # After registration, update focus to the registered sequence
-        if wait_for_seq("r_pp_light_"):
-            siril.cmd("setseq", "r_pp_light_")
-            siril.cmd("stack", "r_pp_light_", "rej", "4", "1.8", "-norm=mul", "-output_norm", "-rgb_equal", "-32b",
-                      "-out=result_stack")
-        else:
-            raise FileNotFoundError("r_pp_light_.seq not found on disk.")
+        siril.cmd("register", "pp_light_")
+
+        if not wait_for_seq_and_load("r_pp_light_"):
+            raise FileNotFoundError("Could not load r_pp_light_.seq")
+
+        siril.cmd("stack", "r_pp_light_", "rej", "4", "1.8", "-norm=mul", "-output_norm", "-rgb_equal", "-32b",
+                  "-out=result_stack")
 
     except Exception as e:
         siril.log(f"Sequence phase failed: {e}")
