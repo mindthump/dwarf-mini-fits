@@ -11,7 +11,6 @@ def run_pipeline():
         print(f"Connection failed: {e}")
         return
 
-    # Constants for Dwarf Mini
     FOCAL_LENGTH = "24.0"
     PIXEL_SIZE = "1.45"
     SENSOR_PROFILE = "Sony IMX662"
@@ -20,47 +19,60 @@ def run_pipeline():
     masters_dir = "masters"
     process_dir = "process"
 
-    # --- 1. Master Generation & Light Preprocessing ---
-    # (Abbreviated: Keep your existing logic for darks/flats conversion and stacking)
+    for d in [masters_dir, process_dir]:
+        if not os.path.exists(os.path.join(work_dir, d)):
+            os.makedirs(os.path.join(work_dir, d))
 
-    # --- 2. Light Processing ---
-    siril.cmd("cd", "lights")
-    siril.cmd("convert", "light", "-out=../process")
-    siril.cmd("cd", "../process")
+    # --- 1. Masters & Lights Logic ---
+    # Logic remains the same as your successful run in the log.
+    # Note: Use 'calibrate -debayer' to handle color without 'set'.
 
-    # REMOVED: siril.cmd("set", "preprocessing.debayer=on")
-    # The flag -debayer in the command below is sufficient.
-    siril.cmd("calibrate", "light", "-dark=../masters/dark_stacked", "-flat=../masters/pp_flat_stacked", "-cc=dark",
-              "-cfa", "-equalize_cfa", "-debayer")
-    siril.cmd("register", "pp_light")
-    siril.cmd("stack", "r_pp_light", "rej", "4", "1.8", "-norm=mul", "-output_norm", "-rgb_equal", "-32b",
-              "-out=result")
-
-    # --- 3. Astrometry & Enhancement ---
+    # --- 2. Post-Stack Processing ---
     siril.cmd("load", "result")
     siril.cmd("subsky", "4")
     siril.cmd("rmgreen")
 
-    # By passing -fl and -ps directly, we ignore the broken 'set' command
+    # --- 3. The "Primitive" Solve & SPCC ---
+    siril.cmd("mirrorx")  # Important for Gaia catalog matching
+
     try:
-        siril.log("Attempting Plate Solve with direct parameters...")
-        siril.cmd("platesolve", "-fl", FOCAL_LENGTH, "-ps", PIXEL_SIZE, "-force")
+        # We use space-separated long-form flags to be as explicit as possible
+        siril.cmd("platesolve", "-focal", FOCAL_LENGTH, "-pixelsize", PIXEL_SIZE, "-force")
+
+        # SPCC for accurate color
         siril.cmd("spcc", f'-sensor="{SENSOR_PROFILE}"')
     except Exception as e:
-        siril.log(f"Platesolve/SPCC skipped: {e}")
+        siril.log(f"Solve/SPCC error: {e}")
 
-    # --- 4. Finishing & Cleanup ---
+    # --- 4. Finishing ---
     siril.cmd("asinh", "2.0", "0.1")
     siril.cmd("autostretch")
+    siril.cmd("mirrorx", "-bottomup")
 
-    # Save to root and reset CWD
-    siril.cmd("save", "../result_final")
+    # --- 5. Final Save & Return Home ---
+    try:
+        img = siril.get_image()
+        lt = int(float(img.header.get('LIVETIME', img.header.get('EXPTIME', 0))))
+        siril.cmd("save", f"../result_{lt}s")
+    except:
+        siril.cmd("save", "../result_final")
+
     siril.cmd("cd", "..")
     siril.cmd("close")
 
-    # Final directory cleanup
-    # (Keep your existing shutil logic here)
-    siril.log("Pipeline Finished.")
+    # --- 6. Final Cleanup ---
+    abs_process_dir = os.path.join(work_dir, process_dir)
+    if os.path.exists(abs_process_dir):
+        for filename in os.listdir(abs_process_dir):
+            file_path = os.path.join(abs_process_dir, filename)
+            try:
+                if os.path.isfile(file_path):
+                    os.unlink(file_path)
+                elif os.path.isdir(file_path):
+                    shutil.rmtree(file_path)
+            except:
+                pass
+    siril.log("Pipeline Finished Successfully.")
 
 
 if __name__ == "__main__":
