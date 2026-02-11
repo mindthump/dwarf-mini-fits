@@ -20,10 +20,10 @@ def get_fits_metadata(file_path: Path):
         with fits.open(file_path) as hdul:
             header = hdul[0].header
             return {
-                "exposure": header.get("EXPOSURE") or header.get("EXPTIME"),
-                "gain": header.get("GAIN") or header.get("ISO"),
-                "x": header.get("NAXIS1"),
-                "y": header.get("NAXIS2"),
+                'exposure': header.get('EXPOSURE') or header.get('EXPTIME'),
+                'gain': header.get('GAIN') or header.get('ISO'),
+                'x': header.get('NAXIS1'),
+                'y': header.get('NAXIS2')
             }
     except Exception as e:
         print(f"Error reading {file_path.name}: {e}")
@@ -78,15 +78,14 @@ def reorganize_fits(root: Path, lights_src_name: str, verify: bool):
 
     session_subdir = Path(lights_src_name).name
     dest_root = root / "siril-ready" / session_subdir
-    target_dirs = ["lights", "darks", "flats", "biases"]
-    cali_map = {"dark": "darks", "flat": "flats", "bias": "biases"}
+    target_dirs = ['lights', 'darks', 'flats', 'biases']
+    cali_map = {'dark': 'darks', 'flat': 'flats', 'bias': 'biases'}
 
-    # Passing target_dirs to ensure any other folders (like 'process') are removed
     setup_directories(dest_root, target_dirs)
 
     # 1. Process Lights
     lights_src_path = root / lights_src_name
-    lights_dest_path = dest_root / "lights"
+    lights_dest_path = dest_root / 'lights'
     baseline = None
 
     if lights_src_path.is_dir():
@@ -102,17 +101,13 @@ def reorganize_fits(root: Path, lights_src_name: str, verify: bool):
 
     if verify:
         if not baseline:
-            print(
-                "Error: No valid light frames found to establish verification baseline."
-            )
+            print("Error: No valid light frames found to establish verification baseline.")
             return
-        print(
-            f"Verification active. Baseline (Lights): {baseline['x']}x{baseline['y']}, Exp: {baseline['exposure']}s"
-        )
+        print(f"Verification active. Baseline (Lights): {baseline['x']}x{baseline['y']}, Exp: {baseline['exposure']}s")
     else:
         print("Verification disabled. Copying all FITS files found.")
 
-    # 2. Process Calibration Frames
+    # 2. Process Calibration Frames (Standard CALI_FRAME)
     cali_root = root / "CALI_FRAME"
     cam_regex = re.compile(r"^cam_0.*$")
 
@@ -120,44 +115,47 @@ def reorganize_fits(root: Path, lights_src_name: str, verify: bool):
         for src_sub, dest_sub in cali_map.items():
             source_cat = cali_root / src_sub
             dest_cat = dest_root / dest_sub
-            if not source_cat.is_dir():
-                continue
+            if not source_cat.is_dir(): continue
 
             for folder in source_cat.iterdir():
                 if folder.is_dir() and cam_regex.match(folder.name):
                     for fits_file in folder.rglob("*.fits"):
                         if verify:
                             meta = get_fits_metadata(fits_file)
-                            if not meta:
+                            if not meta or meta['x'] != baseline['x'] or meta['y'] != baseline['y']:
                                 continue
-                            if meta["x"] != baseline["x"] or meta["y"] != baseline["y"]:
-                                continue
-                            if (
-                                dest_sub == "darks"
-                                and meta["exposure"] != baseline["exposure"]
-                            ):
+                            if dest_sub == 'darks' and meta['exposure'] != baseline['exposure']:
                                 continue
 
                         dest = get_unique_path(dest_cat / fits_file.name)
                         shutil.copy2(fits_file, dest)
-    else:
-        print(f"Warning: 'CALI_FRAME' not found in {root}")
+
+    # 3. Process DWARF_DARK (Additional Dark Source)
+    dwarf_dark_path = root / "DWARF_DARK"
+    darks_dest_path = dest_root / 'darks'
+
+    if dwarf_dark_path.is_dir():
+        print("Processing additional darks from DWARF_DARK...")
+        for fits_file in dwarf_dark_path.rglob("*.fits"):
+            if verify:
+                meta = get_fits_metadata(fits_file)
+                if not meta or meta['x'] != baseline['x'] or meta['y'] != baseline['y']:
+                    continue
+                if meta['exposure'] != baseline['exposure']:
+                    continue
+
+            dest = get_unique_path(darks_dest_path / fits_file.name)
+            shutil.copy2(fits_file, dest)
 
     print(f"\nSuccess! Session staged cleanly in: {dest_root}")
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Stage Dwarf telescope FITS files for Siril."
-    )
+    parser = argparse.ArgumentParser(description="Stage Dwarf telescope FITS files for Siril.")
     parser.add_argument("directory", help="The root session directory.")
     parser.add_argument("lights_dir", help="Subdirectory name containing raw lights.")
-    parser.add_argument(
-        "--verify",
-        action="store_true",
-        default=False,
-        help="Verify calibration frame metadata against lights (default: False).",
-    )
+    parser.add_argument("--verify", action="store_true", default=False,
+                        help="Verify calibration frame metadata against lights (default: False).")
 
     args = parser.parse_args()
     root = Path(args.directory).resolve()
